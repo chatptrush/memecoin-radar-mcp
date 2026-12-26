@@ -1,7 +1,7 @@
 [project]
 name = "meme-radar-mcp"
 version = "0.1.0"
-description = "Add your description here"
+description = "Solana memecoin radar MCP server plus a paper day-trading bot"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
