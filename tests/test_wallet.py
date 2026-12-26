@@ -1,0 +1,84 @@
+import json
+import os
+import unittest
+from unittest.mock import patch
+
+from daytrader.wallet import (
+    SOL_BUDGET_CAP,
+    WalletError,
+    format_wallet,
+    solana_wallet_status,
+    stock_broker_status,
+    submit_live_order,
+    wallet_snapshot,
+)
+
+
+ADDRESS = "Avze9LSYJ55KfuQ5Ht13vcrcJvE6JxuMgxvVfzfew9RY"
+
+
+class WalletTests(unittest.TestCase):
+    def test_missing_credentials_stay_unconfigured(self):
+        with patch.dict(os.environ, {}, clear=True):
+            snapshot = wallet_snapshot(fetch=False)
+        self.assertFalse(snapshot["orders_enabled"])
+        self.assertFalse(snapshot["stocks"]["configured"])
+        self.assertFalse(snapshot["solana"]["configured"])
+        self.assertEqual(snapshot["solana"]["budget_cap_sol"], SOL_BUDGET_CAP)
+
+    def test_secrets_are_not_printed(self):
+        env = {
+            "APCA_API_KEY_ID": "key-secret-value",
+            "APCA_API_SECRET_KEY": "alpaca-secret-value",
+            "SOLANA_WALLET_ADDRESS": ADDRESS,
+            "SOLANA_PRIVATE_KEY": "private-secret-value",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            text = format_wallet(wallet_snapshot(fetch=False))
+            payload = json.dumps(wallet_snapshot(fetch=False))
+        for secret in env.values():
+            if secret == ADDRESS:
+                continue
+            self.assertNotIn(secret, text)
+            self.assertNotIn(secret, payload)
+        self.assertIn(ADDRESS, text)
+
+    def test_rejects_private_key_in_address_slot(self):
+        with patch.dict(os.environ, {"SOLANA_WALLET_ADDRESS": "x" * 88}, clear=True):
+            status = solana_wallet_status(fetch=False)
+        self.assertFalse(status["configured"])
+        self.assertIsNone(status["address"])
+        self.assertIn("public Solana address", status["error"])
+
+    def test_solana_balance_respects_budget_cap(self):
+        def getter(url, headers, body):
+            self.assertIn("getBalance", body.decode("utf-8"))
+            return {"result": {"value": 12_500_000_000}}
+
+        with patch.dict(os.environ, {"SOLANA_WALLET_ADDRESS": ADDRESS}, clear=True):
+            status = solana_wallet_status(fetch=True, getter=getter)
+        self.assertAlmostEqual(status["balance_sol"], 12.5)
+        self.assertAlmostEqual(status["spendable_sol"], 8.0)
+
+    def test_stock_account_reads_balances(self):
+        def getter(url, headers, body):
+            self.assertTrue(url.endswith("/v2/account"))
+            self.assertEqual(headers["APCA-API-KEY-ID"], "paper-key")
+            return {"cash": "1000.50", "equity": "1100.25", "buying_power": "2000", "status": "ACTIVE"}
+
+        env = {"APCA_API_KEY_ID": "paper-key", "APCA_API_SECRET_KEY": "paper-secret"}
+        with patch.dict(os.environ, env, clear=True):
+            status = stock_broker_status(fetch=True, getter=getter)
+        self.assertTrue(status["configured"])
+        self.assertTrue(status["paper_endpoint"])
+        self.assertFalse(status["orders_enabled"])
+        self.assertAlmostEqual(status["cash"], 1000.50)
+        self.assertAlmostEqual(status["equity"], 1100.25)
+
+    def test_live_orders_are_disabled(self):
+        with self.assertRaises(WalletError):
+            submit_live_order("AAPL", 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

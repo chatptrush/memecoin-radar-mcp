@@ -8,6 +8,7 @@ from daytrader.dashboard import serve_dashboard
 from daytrader.engine import run_backtest, scan_watchlist
 from daytrader.models import SessionConfig
 from daytrader.report import format_session, format_setups
+from daytrader.wallet import format_wallet, wallet_snapshot
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -35,6 +36,10 @@ def build_parser() -> argparse.ArgumentParser:
     dash.add_argument("--port", type=int, default=8765)
     dash.add_argument("--sample", action="store_true")
 
+    wallet = sub.add_parser("wallet", help="Show the read-only stock broker and Solana wallet")
+    wallet.add_argument("--json", action="store_true", help="Print JSON instead of a table")
+    wallet.add_argument("--offline", action="store_true", help="Skip broker and RPC balance checks")
+
     return parser
 
 
@@ -47,6 +52,15 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "dashboard":
         serve_dashboard(host=args.host, port=args.port, sample=args.sample)
+        return 0
+
+    if args.command == "wallet":
+        snapshot = wallet_snapshot(fetch=not args.offline)
+        if args.json:
+            json.dump(snapshot, sys.stdout, indent=2, allow_nan=False)
+            sys.stdout.write("\n")
+        else:
+            print(format_wallet(snapshot))
         return 0
 
     config = _config(args)

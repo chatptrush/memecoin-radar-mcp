@@ -251,6 +251,22 @@ uv run python -m daytrader dashboard
 
 Use `--sample` to run on deterministic sample bars. Live runs keep the requested Yahoo window and do not substitute sample bars. The dashboard listens on `http://127.0.0.1:8765`.
 
+## Broker wallet
+
+The bot can read a stock broker account and a Solana wallet. It does not send live orders.
+
+```bash
+uv run python -m daytrader wallet
+```
+
+Copy `.env.example` to `.env` and fill in credentials locally. Do not commit `.env`.
+
+- Stocks: `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY`. The default endpoint is the Alpaca paper API.
+- Solana: `SOLANA_WALLET_ADDRESS` for the public address. `SOLANA_PRIVATE_KEY` is optional and is never printed.
+- Solana spending is capped at 8 SOL.
+
+`wallet` reports cash, equity, and SOL balance when those credentials are present. Live order submission stays disabled.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
