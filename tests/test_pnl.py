@@ -1,7 +1,8 @@
 import unittest
 
 from daytrader.models import Position
-from daytrader.pnl import apply_slippage, realized_pnl, unrealized_pnl
+from daytrader.models import ClosedTrade
+from daytrader.pnl import apply_slippage, profit_factor, realized_pnl, unrealized_pnl
 from datetime import datetime, timezone
 
 
@@ -30,6 +31,23 @@ class PnlTests(unittest.TestCase):
             high_water=100,
         )
         self.assertAlmostEqual(unrealized_pnl(position, 105, 0.0, 0.0), 50.0)
+
+    def test_profit_factor_is_json_safe_when_there_are_no_losses(self):
+        trade = ClosedTrade(
+            symbol="AAPL",
+            qty=1,
+            entry_price=100,
+            exit_price=110,
+            entry_fee=0,
+            exit_fee=0,
+            opened_at=datetime.now(timezone.utc),
+            closed_at=datetime.now(timezone.utc),
+            reason="2R target",
+            pnl=10,
+            stop=95,
+            target=110,
+        )
+        self.assertIsNone(profit_factor([trade]))
 
 
 if __name__ == "__main__":

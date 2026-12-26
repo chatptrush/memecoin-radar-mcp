@@ -9,12 +9,14 @@ from daytrader.market import (
     aligned_timestamps,
     bar_on,
     bars_until,
+    default_range,
     fetch_watchlist_bars,
+    normalize_range,
     synthetic_watchlist,
 )
 from daytrader.models import WATCHLIST, Bar, SessionConfig, SessionState, Setup
 from daytrader.pnl import summarize_trades
-from daytrader.strategy import bearish_cross, evaluate_symbol, rank_setups
+from daytrader.strategy import bearish_cross, evaluate_symbol, plan_long, rank_setups
 
 
 @dataclass
@@ -128,20 +130,21 @@ def _new_state(config: SessionConfig, mode: str, data_source: str) -> SessionSta
     )
 
 
-def load_bars(interval: str, range_: str, sample: bool, seed: int) -> tuple[dict[str, list[Bar]], str]:
+def load_bars(interval: str, range_: str | None, sample: bool, seed: int) -> tuple[dict[str, list[Bar]], str]:
+    range_ = normalize_range(interval, range_ or default_range(interval))
     if sample:
-        return synthetic_watchlist(seed=seed), "sample"
+        return synthetic_watchlist(seed=seed, interval=interval), "sample"
     try:
         return fetch_watchlist_bars(interval=interval, range_=range_), "yahoo"
     except MarketDataError:
-        bars = synthetic_watchlist(seed=seed)
+        bars = synthetic_watchlist(seed=seed, interval=interval)
         return bars, "sample"
 
 
 def scan_watchlist(
     config: SessionConfig | None = None,
     interval: str = "1d",
-    range_: str = "6mo",
+    range_: str | None = None,
     sample: bool = False,
     seed: int = 7,
 ) -> SessionResult:
@@ -199,10 +202,20 @@ def _manage_exits(
         bars = bars_until(series[symbol], ts)
         if not bars:
             continue
-        bar = bars[-1]
+        bar = bar_on(series[symbol], ts)
+        if bar is None:
+            continue
+        if position.opened_at >= ts:
+            continue
         position.high_water = max(position.high_water, bar.high)
+        if bar.open <= position.stop:
+            broker.sell(symbol, bar.open, ts, "stop gap")
+            continue
         if bar.low <= position.stop:
             broker.sell(symbol, position.stop, ts, "stop")
+            continue
+        if bar.open >= position.target:
+            broker.sell(symbol, bar.open, ts, "2R target gap")
             continue
         if bar.high >= position.target:
             broker.sell(symbol, position.target, ts, "2R target")
@@ -214,7 +227,7 @@ def _manage_exits(
 def run_backtest(
     config: SessionConfig | None = None,
     interval: str = "1d",
-    range_: str = "6mo",
+    range_: str | None = None,
     sample: bool = False,
     seed: int = 7,
     series: dict[str, list[Bar]] | None = None,
@@ -230,22 +243,23 @@ def run_backtest(
     broker = PaperBroker(state)
     stamps = aligned_timestamps(series)
     warmup = config.sma_slow + 1
+    prior_equity = config.starting_cash
 
     for ts in stamps:
         prices = {}
         history: dict[str, list[Bar]] = {}
+        fresh: set[str] = set()
         for symbol, bars in series.items():
             available = bars_until(bars, ts)
             if available:
                 history[symbol] = available
                 prices[symbol] = available[-1].close
+            if bar_on(bars, ts) is not None:
+                fresh.add(symbol)
         if not prices:
             continue
 
-        equity_before = broker.snapshot(ts, prices).equity
-        # snapshot() appends every call; drop the pre-trade mark and record after decisions.
-        state.snapshots.pop()
-        _maybe_roll_day(state, ts, equity_before)
+        _maybe_roll_day(state, ts, prior_equity)
 
         if any(len(bars) >= warmup for bars in history.values()):
             _manage_exits(state, broker, ts, series, prices)
@@ -256,6 +270,8 @@ def run_backtest(
             if not state.halted:
                 setups = []
                 for symbol, bars in history.items():
+                    if symbol not in fresh:
+                        continue
                     setups.append(
                         evaluate_symbol(
                             symbol,
@@ -269,21 +285,32 @@ def run_backtest(
                 ranked = rank_setups(setups)
                 state.setups = ranked
                 for setup in ranked:
-                    if setup.action != "BUY" or setup.qty is None or setup.entry is None:
+                    if setup.action != "BUY" or setup.symbol not in history:
                         continue
                     if setup.symbol in state.positions:
                         continue
+                    equity_now = broker.snapshot(ts, prices).equity
+                    state.snapshots.pop()
+                    entry, stop, target, qty, _risk = plan_long(
+                        history[setup.symbol],
+                        equity_now,
+                        state.cash,
+                        config,
+                    )
+                    if qty <= 0:
+                        continue
                     broker.buy(
                         setup.symbol,
-                        setup.qty,
-                        setup.entry,
+                        qty,
+                        entry,
                         ts,
-                        setup.stop or setup.entry * 0.98,
-                        setup.target or setup.entry * 1.04,
+                        stop,
+                        target,
                         setup.reason,
                     )
 
-        broker.snapshot(ts, prices)
+        snap = broker.snapshot(ts, prices)
+        prior_equity = snap.equity
 
     if state.positions:
         last_ts = stamps[-1]

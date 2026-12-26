@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
     def add_common(target: argparse.ArgumentParser) -> None:
         target.add_argument("--cash", type=float, default=10_000.0, help="Starting paper cash")
         target.add_argument("--interval", default="1d", choices=["1d", "5m", "15m", "1h"])
-        target.add_argument("--range", dest="range_", default="6mo")
+        target.add_argument("--range", dest="range_", default=None, help="Yahoo range; defaults from the interval")
         target.add_argument("--sample", action="store_true", help="Use deterministic sample bars")
         target.add_argument("--seed", type=int, default=7)
         target.add_argument("--json", action="store_true", help="Print JSON instead of a table")
@@ -59,7 +59,7 @@ def main(argv: list[str] | None = None) -> int:
             seed=args.seed,
         )
         if args.json:
-            json.dump(result.to_dict(), sys.stdout, indent=2)
+            json.dump(result.to_dict(), sys.stdout, indent=2, allow_nan=False)
             sys.stdout.write("\n")
         else:
             print(format_setups(result))
@@ -73,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         seed=args.seed,
     )
     if args.json:
-        json.dump(result.to_dict(), sys.stdout, indent=2)
+        json.dump(result.to_dict(), sys.stdout, indent=2, allow_nan=False)
         sys.stdout.write("\n")
     else:
         print(format_session(result))

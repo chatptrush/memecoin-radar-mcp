@@ -105,7 +105,8 @@ def profit_factor(trades: list[ClosedTrade]) -> float | None:
     gains = sum(trade.pnl for trade in trades if trade.pnl > 0)
     losses = abs(sum(trade.pnl for trade in trades if trade.pnl < 0))
     if losses == 0:
-        return None if gains == 0 else float("inf")
+        # JSON cannot encode infinity; callers treat None as undefined.
+        return None
     return gains / losses
 
 

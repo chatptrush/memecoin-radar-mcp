@@ -12,6 +12,18 @@ from daytrader.models import WATCHLIST, Bar, Quote
 
 YAHOO_CHART = "https://query1.finance.yahoo.com/v8/finance/chart/{symbol}"
 USER_AGENT = "Mozilla/5.0 (compatible; paper-daytrader/0.1)"
+INTERVAL_STEP = {
+    "1d": timedelta(days=1),
+    "1h": timedelta(hours=1),
+    "15m": timedelta(minutes=15),
+    "5m": timedelta(minutes=5),
+}
+VALID_RANGES = {
+    "5m": {"1d", "5d", "1mo"},
+    "15m": {"1d", "5d", "1mo"},
+    "1h": {"1d", "5d", "1mo", "3mo", "6mo", "1y"},
+    "1d": {"1mo", "3mo", "6mo", "1y", "2y", "5y", "max"},
+}
 
 
 class MarketDataError(RuntimeError):
@@ -29,11 +41,28 @@ def _get_json(url: str, timeout: float = 20.0) -> dict:
         raise MarketDataError(f"market data request failed: {exc.reason}") from exc
 
 
+def default_range(interval: str) -> str:
+    if interval == "1d":
+        return "6mo"
+    if interval == "1h":
+        return "1mo"
+    return "5d"
+
+
+def normalize_range(interval: str, range_: str | None) -> str:
+    if interval not in VALID_RANGES:
+        raise ValueError("interval must be one of: 1d, 5m, 15m, 1h")
+    if range_ in VALID_RANGES[interval]:
+        return range_
+    return default_range(interval)
+
+
 def fetch_bars(symbol: str, interval: str = "1d", range_: str = "6mo") -> list[Bar]:
     if symbol not in WATCHLIST:
         raise ValueError(f"{symbol} is not on the paper-trading watchlist")
     if interval not in {"1d", "5m", "15m", "1h"}:
         raise ValueError("interval must be one of: 1d, 5m, 15m, 1h")
+    range_ = normalize_range(interval, range_)
     url = f"{YAHOO_CHART.format(symbol=symbol)}?interval={interval}&range={range_}"
     payload = _get_json(url)
     result = (payload.get("chart") or {}).get("result") or []
@@ -104,20 +133,25 @@ def synthetic_bars(
     seed: int = 7,
     start_price: float = 100.0,
     start: datetime | None = None,
+    interval: str = "1d",
 ) -> list[Bar]:
     """Deterministic sample path used when live data is unavailable."""
-    rng = random.Random(f"{seed}:{symbol}")
+    if interval not in INTERVAL_STEP:
+        raise ValueError("interval must be one of: 1d, 5m, 15m, 1h")
+    rng = random.Random(f"{seed}:{symbol}:{interval}")
     start = start or datetime(2026, 6, 1, tzinfo=timezone.utc)
+    step = INTERVAL_STEP[interval]
     price = start_price
     out: list[Bar] = []
     drift = 0.0008 if symbol in {"NVDA", "META", "AVGO", "QQQ"} else 0.0001
+    vol = 0.015 if interval == "1d" else 0.004
     for i in range(bars):
-        shock = rng.gauss(drift, 0.015)
+        shock = rng.gauss(drift if interval == "1d" else drift / 8, vol)
         # Occasional trend regime so 20/50 crossovers actually appear.
         if 60 <= i < 110:
-            shock += 0.004
+            shock += 0.004 if interval == "1d" else 0.001
         if 130 <= i < 155:
-            shock -= 0.005
+            shock -= 0.005 if interval == "1d" else 0.0012
         open_ = price
         close = max(1.0, price * (1.0 + shock))
         high = max(open_, close) * (1.0 + abs(rng.gauss(0, 0.004)))
@@ -125,7 +159,7 @@ def synthetic_bars(
         volume = 1_000_000 * (1.0 + abs(rng.gauss(0, 0.3)))
         out.append(
             Bar(
-                ts=start + timedelta(days=i),
+                ts=start + step * i,
                 open=open_,
                 high=high,
                 low=low,
@@ -137,7 +171,7 @@ def synthetic_bars(
     return out
 
 
-def synthetic_watchlist(seed: int = 7, bars: int = 180) -> dict[str, list[Bar]]:
+def synthetic_watchlist(seed: int = 7, bars: int = 180, interval: str = "1d") -> dict[str, list[Bar]]:
     starts = {
         "AAPL": 220.0,
         "NVDA": 140.0,
@@ -153,7 +187,7 @@ def synthetic_watchlist(seed: int = 7, bars: int = 180) -> dict[str, list[Bar]]:
         "CRWD": 340.0,
     }
     return {
-        symbol: synthetic_bars(symbol, bars=bars, seed=seed, start_price=starts[symbol])
+        symbol: synthetic_bars(symbol, bars=bars, seed=seed, start_price=starts[symbol], interval=interval)
         for symbol in WATCHLIST
     }
 

@@ -26,13 +26,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, payload: dict, code: int = 200) -> None:
-        self._send(code, json.dumps(payload).encode("utf-8"), "application/json; charset=utf-8")
+        self._send(code, json.dumps(payload, allow_nan=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path in {"/", "/index.html"}:
-            html = (STATIC_DIR / "index.html").read_bytes()
-            self._send(200, html, "text/html; charset=utf-8")
+            html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+            html = html.replace("__SAMPLE_DEFAULT__", "sample" if self.sample_default else "live")
+            self._send(200, html.encode("utf-8"), "text/html; charset=utf-8")
             return
         if parsed.path == "/api/health":
             self._json({"ok": True, "paper": True})
