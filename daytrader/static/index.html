@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Paper Day Trader</title>
+  <style>
+    :root {
+      --bg: #0b1220;
+      --panel: #121a2b;
+      --line: #243049;
+      --text: #e8eefc;
+      --muted: #93a0bb;
+      --green: #3dd68c;
+      --red: #ff6b7a;
+      --gold: #f5c451;
+      --blue: #6ea8ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "IBM Plex Sans", "Segoe UI", sans-serif;
+      background: radial-gradient(circle at top, #16213a, var(--bg) 45%);
+      color: var(--text);
+    }
+    header, main { max-width: 1180px; margin: 0 auto; padding: 24px; }
+    header { display: flex; justify-content: space-between; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+    h1 { margin: 0 0 6px; font-size: 28px; }
+    .muted { color: var(--muted); }
+    .controls { display: flex; gap: 8px; flex-wrap: wrap; }
+    button, select {
+      background: #1b2740;
+      color: var(--text);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 10px 14px;
+      cursor: pointer;
+    }
+    button.primary { background: #2155d6; border-color: #3d74ff; }
+    .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; }
+    .value { font-size: 28px; margin-top: 8px; font-variant-numeric: tabular-nums; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; min-width: 720px; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    .pill { padding: 2px 8px; border-radius: 999px; font-size: 12px; }
+    .BUY { background: #163d2c; color: var(--green); }
+    .WAIT { background: #3a3114; color: var(--gold); }
+    .NO { background: #3a1b22; color: var(--red); }
+    canvas { width: 100%; height: 180px; }
+    .note { margin-top: 16px; color: var(--muted); font-size: 13px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Paper Day Trader</h1>
+      <div class="muted">12-stock watchlist · MA crossover 20/50 · net profit after every fill</div>
+    </div>
+    <div class="controls">
+      <select id="interval">
+        <option value="1d">Daily bars</option>
+        <option value="5m">5-minute bars</option>
+      </select>
+      <select id="source">
+        <option value="live">Live Yahoo bars</option>
+        <option value="sample">Sample bars</option>
+      </select>
+      <button id="scanBtn">Scan setups</button>
+      <button class="primary" id="runBtn">Run paper backtest</button>
+    </div>
+  </header>
+  <main>
+    <section class="grid">
+      <div class="card"><div class="label">Net profit</div><div class="value" id="netProfit">—</div></div>
+      <div class="card"><div class="label">Ending equity</div><div class="value" id="equity">—</div></div>
+      <div class="card"><div class="label">Realized / unrealized</div><div class="value" id="split">—</div></div>
+      <div class="card"><div class="label">Wins / losses</div><div class="value" id="wl">—</div></div>
+    </section>
+    <section class="card" style="margin-top:12px;">
+      <div class="label">Equity curve</div>
+      <canvas id="curve" width="1100" height="180"></canvas>
+    </section>
+    <section class="card" style="margin-top:12px;">
+      <div class="label">Ranked setups</div>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Symbol</th><th>Action</th><th>Last</th><th>SMA20</th><th>SMA50</th>
+            <th>Entry</th><th>Stop</th><th>2R target</th><th>Qty</th><th>Reason</th>
+          </tr>
+        </thead>
+        <tbody id="setups"></tbody>
+      </table>
+      </div>
+    </section>
+    <section class="card" style="margin-top:12px;">
+      <div class="label">Closed paper trades</div>
+      <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>Symbol</th><th>Qty</th><th>Entry</th><th>Exit</th><th>P&amp;L</th><th>Reason</th></tr>
+        </thead>
+        <tbody id="trades"></tbody>
+      </table>
+      </div>
+    </section>
+    <p class="note" id="status">Paper trading only. Profit is calculated from fills, including losing trades, fees, and slippage. No result here is a guarantee.</p>
+  </main>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    const money = (n) => {
+      if (n === null || n === undefined) return "—";
+      const value = Number(n);
+      const abs = Math.abs(value).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+      if (value > 0) return "+$" + abs;
+      if (value < 0) return "-$" + abs;
+      return "$" + abs;
+    };
+    const cls = (n) => n > 0 ? "pos" : n < 0 ? "neg" : "";
+    const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+    }[ch]));
+    const params = () => {
+      const interval = $("interval").value;
+      const sample = $("source").value === "sample" ? "1" : "0";
+      const range = interval === "1d" ? "6mo" : "5d";
+      return `interval=${interval}&range=${range}&sample=${sample}&cash=10000`;
+    };
+    function setStatus(text) { $("status").textContent = text; }
+    function renderCurve(points) {
+      const canvas = $("curve");
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!points || points.length < 2) return;
+      const values = points.map(p => p.equity);
+      const min = Math.min(...values);
+      const max = Math.max(...values);
+      const span = Math.max(max - min, 1);
+      ctx.strokeStyle = "#6ea8ff";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        const x = (i / (points.length - 1)) * (canvas.width - 8) + 4;
+        const y = canvas.height - 8 - ((p.equity - min) / span) * (canvas.height - 16);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    }
+    function actionClass(action) {
+      if (action === "BUY") return "BUY";
+      if (action === "WAIT") return "WAIT";
+      return "NO";
+    }
+    function render(data) {
+      $("netProfit").textContent = money(data.net_profit);
+      $("netProfit").className = "value " + cls(data.net_profit);
+      $("equity").textContent = money(data.equity).replace("+", "");
+      $("split").textContent = money(data.realized_pnl) + " / " + money(data.unrealized_pnl);
+      $("wl").textContent = `${data.summary.winning_trades} / ${data.summary.losing_trades}`;
+      renderCurve(data.equity_curve || []);
+      $("setups").innerHTML = (data.setups || []).map(s => `
+        <tr>
+          <td>${esc(s.symbol)}</td>
+          <td><span class="pill ${actionClass(s.action)}">${esc(s.action)}</span></td>
+          <td>${Number(s.last_price).toFixed(2)}</td>
+          <td>${s.sma20 == null ? "—" : Number(s.sma20).toFixed(2)}</td>
+          <td>${s.sma50 == null ? "—" : Number(s.sma50).toFixed(2)}</td>
+          <td>${s.entry == null ? "—" : Number(s.entry).toFixed(2)}</td>
+          <td>${s.stop == null ? "—" : Number(s.stop).toFixed(2)}</td>
+          <td>${s.target == null ? "—" : Number(s.target).toFixed(2)}</td>
+          <td>${s.qty == null ? "—" : Number(s.qty).toFixed(4)}</td>
+          <td>${esc(s.reason)}</td>
+        </tr>`).join("");
+      $("trades").innerHTML = (data.trades || []).map(t => `
+        <tr>
+          <td>${esc(t.symbol)}</td>
+          <td>${Number(t.qty).toFixed(4)}</td>
+          <td>${Number(t.entry_price).toFixed(2)}</td>
+          <td>${Number(t.exit_price).toFixed(2)}</td>
+          <td class="${cls(t.pnl)}">${money(t.pnl)}</td>
+          <td>${esc(t.reason)}</td>
+        </tr>`).join("") || `<tr><td colspan="6" class="muted">No closed trades yet.</td></tr>`;
+      const source = data.data_source === "sample" ? "sample bars" : "live Yahoo bars";
+      setStatus(`Loaded ${data.mode} from ${source}. Net profit includes wins and losses. Paper only; not a forecast.`);
+    }
+    async function load(path) {
+      setStatus("Loading " + path + "…");
+      const res = await fetch(path + "?" + params());
+      const data = await res.json();
+      if (data.error) { setStatus(data.error); return; }
+      render(data);
+    }
+    $("scanBtn").onclick = () => load("/api/scan");
+    $("runBtn").onclick = () => load("/api/backtest");
+    $("source").value = "__SAMPLE_DEFAULT__";
+    load("/api/scan");
+  </script>
+</body>
+</html>

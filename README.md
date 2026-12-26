@@ -225,6 +225,32 @@ Mint Address                                Trading Volume
 0x9abc3456mnop7890qrst1234uvwx5678yzab      $10000.00
 ```
 
+## Paper day-trading bot
+
+This repo also includes a **paper** day-trading bot for the 12-stock watchlist:
+
+`AAPL, NVDA, TSLA, MSFT, SPY, QQQ, AVGO, META, PANW, AMZN, AMD, CRWD`
+
+It does not send live orders. It scans for **MA crossover (20/50)** setups, skips `WAIT` and `NO TRADE`, ranks `BUY` setups by trend strength and catalyst risk, and prints entry, stop, 2R target, and size before any paper fill.
+
+Risk rules:
+
+- 1% max risk per trade
+- 10% max position cap
+- fractional shares allowed
+- 2R take-profit
+- hard 3% daily loss cap
+
+Profit is calculated from every fill. Net profit includes winning trades, losing trades, fees, and slippage. A positive backtest is not a forecast and is not a guarantee.
+
+```bash
+uv run python -m daytrader scan
+uv run python -m daytrader backtest
+uv run python -m daytrader dashboard
+```
+
+Use `--sample` to run on deterministic sample bars. Live runs keep the requested Yahoo window and do not substitute sample bars. The dashboard listens on `http://127.0.0.1:8765`.
+
 ## License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.
