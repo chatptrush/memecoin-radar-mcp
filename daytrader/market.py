@@ -19,10 +19,10 @@ INTERVAL_STEP = {
     "5m": timedelta(minutes=5),
 }
 VALID_RANGES = {
-    "5m": {"1d", "5d", "1mo"},
-    "15m": {"1d", "5d", "1mo"},
-    "1h": {"1d", "5d", "1mo", "3mo", "6mo", "1y"},
-    "1d": {"1mo", "3mo", "6mo", "1y", "2y", "5y", "max"},
+    "5m": {"1d", "5d", "1mo", "60d", "max"},
+    "15m": {"1d", "5d", "1mo", "60d", "max"},
+    "1h": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "ytd", "60d", "max"},
+    "1d": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "60d", "max"},
 }
 
 

@@ -76,6 +76,10 @@ class ReviewFixTests(unittest.TestCase):
     def test_intraday_range_is_normalized(self):
         self.assertEqual(normalize_range("5m", "6mo"), "5d")
         self.assertEqual(normalize_range("1d", "6mo"), "6mo")
+        self.assertEqual(normalize_range("1d", "ytd"), "ytd")
+        self.assertEqual(normalize_range("1d", "10y"), "10y")
+        self.assertEqual(normalize_range("1h", "2y"), "2y")
+        self.assertEqual(normalize_range("5m", "60d"), "60d")
 
     def test_sample_bars_follow_the_requested_interval(self):
         bars = synthetic_bars("AAPL", bars=3, interval="5m")
