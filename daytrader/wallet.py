@@ -7,6 +7,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
+from urllib.parse import urlsplit, urlunsplit
 
 from dotenv import load_dotenv
 
@@ -37,7 +38,32 @@ def _env(*names: str) -> str:
     return ""
 
 
+def _redact_error(message: str, *urls: str) -> str:
+    cleaned = message
+    for url in urls:
+        if not url:
+            continue
+        cleaned = cleaned.replace(url, _public_url(url))
+        query = urlsplit(url).query
+        if query:
+            cleaned = cleaned.replace(query, "")
+        if urlsplit(url).username or urlsplit(url).password:
+            cleaned = cleaned.replace(urlsplit(url).netloc, urlsplit(_public_url(url)).netloc)
+    return cleaned
+
+
+def _public_url(url: str) -> str:
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    if parts.port:
+        host = f"{host}:{parts.port}"
+    if not parts.scheme or not host:
+        return "configured endpoint"
+    return urlunsplit((parts.scheme, host, parts.path, "", ""))
+
+
 def _fetch_json(url: str, headers: dict[str, str] | None = None, body: bytes | None = None) -> Any:
+    safe_url = _public_url(url)
     request = urllib.request.Request(
         url,
         data=body,
@@ -48,9 +74,11 @@ def _fetch_json(url: str, headers: dict[str, str] | None = None, body: bytes | N
         with urllib.request.urlopen(request, timeout=20) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
-        raise WalletError(f"HTTP {exc.code} from {url}") from exc
+        raise WalletError(f"HTTP {exc.code} from {safe_url}") from exc
     except urllib.error.URLError as exc:
-        raise WalletError(f"Could not reach {url}: {exc.reason}") from exc
+        raise WalletError(f"Could not reach {safe_url}") from exc
+    except (TimeoutError, json.JSONDecodeError, UnicodeDecodeError, OSError, ValueError) as exc:
+        raise WalletError(f"Invalid response from {safe_url}") from exc
 
 
 def _public_solana_address(raw: str) -> str | None:
@@ -65,12 +93,12 @@ def stock_broker_status(fetch: bool = True, getter: FetchJson | None = None) -> 
     load_wallet_env()
     key = _env("APCA_API_KEY_ID", "ALPACA_API_KEY")
     secret = _env("APCA_API_SECRET_KEY", "ALPACA_API_SECRET")
-    endpoint = _env("APCA_API_BASE_URL") or ALPACA_PAPER_URL
+    endpoint = (_env("APCA_API_BASE_URL") or ALPACA_PAPER_URL).rstrip("/")
     configured = bool(key and secret)
     status: dict[str, Any] = {
         "broker": "alpaca",
         "configured": configured,
-        "endpoint": endpoint.rstrip("/"),
+        "endpoint": _public_url(endpoint),
         "paper_endpoint": "paper-api.alpaca.markets" in endpoint,
         "orders_enabled": False,
         "cash": None,
@@ -85,22 +113,31 @@ def stock_broker_status(fetch: bool = True, getter: FetchJson | None = None) -> 
     getter = getter or _fetch_json
     try:
         account = getter(
-            f"{status['endpoint']}/v2/account",
+            f"{endpoint}/v2/account",
             {
                 "APCA-API-KEY-ID": key,
                 "APCA-API-SECRET-KEY": secret,
             },
             None,
         )
+        if not isinstance(account, dict):
+            raise WalletError("Broker account response was invalid")
+        status["cash"] = _as_float(account.get("cash"))
+        status["equity"] = _as_float(account.get("equity"))
+        status["buying_power"] = _as_float(account.get("buying_power"))
+        status["account_status"] = str(account.get("status") or "connected")
     except WalletError as exc:
         status["account_status"] = "unreachable"
-        status["error"] = str(exc)
-        return status
-
-    status["cash"] = _as_float(account.get("cash"))
-    status["equity"] = _as_float(account.get("equity"))
-    status["buying_power"] = _as_float(account.get("buying_power"))
-    status["account_status"] = str(account.get("status") or "connected")
+        status["error"] = _redact_error(str(exc), endpoint)
+        status["cash"] = None
+        status["equity"] = None
+        status["buying_power"] = None
+    except (TypeError, ValueError):
+        status["account_status"] = "unreachable"
+        status["error"] = "Broker account response was invalid"
+        status["cash"] = None
+        status["equity"] = None
+        status["buying_power"] = None
     return status
 
 
@@ -112,7 +149,7 @@ def solana_wallet_status(fetch: bool = True, getter: FetchJson | None = None) ->
     status: dict[str, Any] = {
         "configured": address is not None,
         "address": address,
-        "rpc": rpc,
+        "rpc": _public_url(rpc),
         "signer_loaded": bool(_env("SOLANA_PRIVATE_KEY")),
         "orders_enabled": False,
         "balance_sol": None,
@@ -134,7 +171,8 @@ def solana_wallet_status(fetch: bool = True, getter: FetchJson | None = None) ->
         response = getter(rpc, {"Content-Type": "application/json"}, payload)
         lamports = int(response["result"]["value"])
     except (WalletError, KeyError, TypeError, ValueError) as exc:
-        status["error"] = str(exc) if isinstance(exc, WalletError) else "Solana balance response was invalid"
+        raw_error = str(exc) if isinstance(exc, WalletError) else "Solana balance response was invalid"
+        status["error"] = _redact_error(raw_error, rpc)
         return status
 
     balance = lamports / 1_000_000_000
@@ -145,8 +183,35 @@ def solana_wallet_status(fetch: bool = True, getter: FetchJson | None = None) ->
 
 def wallet_snapshot(fetch: bool = True, getter: FetchJson | None = None) -> dict[str, Any]:
     load_wallet_env()
-    stocks = stock_broker_status(fetch=fetch, getter=getter)
-    solana = solana_wallet_status(fetch=fetch, getter=getter)
+    try:
+        stocks = stock_broker_status(fetch=fetch, getter=getter)
+    except Exception:
+        stocks = {
+            "broker": "alpaca",
+            "configured": False,
+            "endpoint": _public_url(_env("APCA_API_BASE_URL") or ALPACA_PAPER_URL),
+            "paper_endpoint": True,
+            "orders_enabled": False,
+            "cash": None,
+            "equity": None,
+            "buying_power": None,
+            "account_status": "unreachable",
+            "error": "Broker status failed",
+        }
+    try:
+        solana = solana_wallet_status(fetch=fetch, getter=getter)
+    except Exception:
+        solana = {
+            "configured": False,
+            "address": None,
+            "rpc": _public_url(_env("SOLANA_RPC_URL") or DEFAULT_SOLANA_RPC),
+            "signer_loaded": False,
+            "orders_enabled": False,
+            "balance_sol": None,
+            "budget_cap_sol": SOL_BUDGET_CAP,
+            "spendable_sol": None,
+            "error": "Solana status failed",
+        }
     return {
         "orders_enabled": False,
         "stocks": stocks,
@@ -205,7 +270,10 @@ def format_wallet(snapshot: dict[str, Any]) -> str:
 def _as_float(value: Any) -> float | None:
     if value is None or value == "":
         return None
-    return float(value)
+    number = float(value)
+    if number != number:  # NaN
+        raise ValueError("non-numeric balance")
+    return number
 
 
 def _money(value: float | None) -> str:

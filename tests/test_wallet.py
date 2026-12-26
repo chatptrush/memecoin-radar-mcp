@@ -91,6 +91,55 @@ class WalletTests(unittest.TestCase):
         with self.assertRaises(WalletError):
             submit_live_order("AAPL", 1)
 
+    def test_bad_broker_payload_does_not_abort_wallet(self):
+        def getter(url, headers, body):
+            if url.endswith("/v2/account"):
+                return ["not", "an", "account"]
+            return {"result": {"value": 1_000_000_000}}
+
+        env = {
+            "APCA_API_KEY_ID": "paper-key",
+            "APCA_API_SECRET_KEY": "paper-secret",
+            "SOLANA_WALLET_ADDRESS": ADDRESS,
+        }
+        with patch.dict(os.environ, env, clear=True):
+            snapshot = wallet_snapshot(fetch=True, getter=getter)
+        self.assertEqual(snapshot["stocks"]["account_status"], "unreachable")
+        self.assertEqual(snapshot["stocks"]["error"], "Broker account response was invalid")
+        self.assertAlmostEqual(snapshot["solana"]["balance_sol"], 1.0)
+
+    def test_non_numeric_broker_balance_is_reported(self):
+        def getter(url, headers, body):
+            return {"cash": "nope", "equity": "1100", "buying_power": "2000", "status": "ACTIVE"}
+
+        env = {"APCA_API_KEY_ID": "paper-key", "APCA_API_SECRET_KEY": "paper-secret"}
+        with patch.dict(os.environ, env, clear=True):
+            status = stock_broker_status(fetch=True, getter=getter)
+        self.assertEqual(status["account_status"], "unreachable")
+        self.assertEqual(status["error"], "Broker account response was invalid")
+        self.assertIsNone(status["cash"])
+
+    def test_rpc_credentials_are_not_printed(self):
+        secret_rpc = "https://rpc.example/v1?api-key=super-secret-rpc-key"
+
+        def getter(url, headers, body):
+            raise WalletError(f"Could not reach {secret_rpc}")
+
+        env = {
+            "SOLANA_WALLET_ADDRESS": ADDRESS,
+            "SOLANA_RPC_URL": secret_rpc,
+        }
+        with patch.dict(os.environ, env, clear=True):
+            status = solana_wallet_status(fetch=True, getter=getter)
+            snapshot = wallet_snapshot(fetch=True, getter=getter)
+            text = format_wallet(snapshot)
+            payload = json.dumps(snapshot)
+        self.assertEqual(status["rpc"], "https://rpc.example/v1")
+        self.assertNotIn("super-secret-rpc-key", status["rpc"])
+        self.assertNotIn("super-secret-rpc-key", status.get("error") or "")
+        self.assertNotIn("super-secret-rpc-key", text)
+        self.assertNotIn("super-secret-rpc-key", payload)
+
     def test_loads_public_address_from_dotenv(self):
         with tempfile.TemporaryDirectory() as tmp:
             env_path = Path(tmp) / ".env"
