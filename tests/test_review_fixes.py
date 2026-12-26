@@ -80,6 +80,10 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(normalize_range("1d", "10y"), "10y")
         self.assertEqual(normalize_range("1h", "2y"), "2y")
         self.assertEqual(normalize_range("5m", "60d"), "60d")
+        self.assertEqual(normalize_range("5m", "max"), "60d")
+        self.assertEqual(normalize_range("1h", "max"), "2y")
+        self.assertEqual(normalize_range("1d", "max"), "10y")
+        self.assertEqual(normalize_range("1d", "5d"), "5d")
 
     def test_sample_bars_follow_the_requested_interval(self):
         bars = synthetic_bars("AAPL", bars=3, interval="5m")

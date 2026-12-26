@@ -249,7 +249,7 @@ uv run python -m daytrader backtest
 uv run python -m daytrader dashboard
 ```
 
-Use `--sample` to run on deterministic sample bars when live Yahoo Finance data is unavailable. The dashboard listens on `http://127.0.0.1:8765`.
+Use `--sample` to run on deterministic sample bars. Live runs keep the requested Yahoo window and do not substitute sample bars. The dashboard listens on `http://127.0.0.1:8765`.
 
 ## License
 

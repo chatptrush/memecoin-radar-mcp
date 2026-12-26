@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 
 from daytrader.broker import PaperBroker
 from daytrader.market import (
-    MarketDataError,
     aligned_timestamps,
     bar_on,
     bars_until,
@@ -134,11 +133,7 @@ def load_bars(interval: str, range_: str | None, sample: bool, seed: int) -> tup
     range_ = normalize_range(interval, range_ or default_range(interval))
     if sample:
         return synthetic_watchlist(seed=seed, interval=interval), "sample"
-    try:
-        return fetch_watchlist_bars(interval=interval, range_=range_), "yahoo"
-    except MarketDataError:
-        bars = synthetic_watchlist(seed=seed, interval=interval)
-        return bars, "sample"
+    return fetch_watchlist_bars(interval=interval, range_=range_), "yahoo"
 
 
 def scan_watchlist(

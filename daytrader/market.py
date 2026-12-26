@@ -19,10 +19,23 @@ INTERVAL_STEP = {
     "5m": timedelta(minutes=5),
 }
 VALID_RANGES = {
-    "5m": {"1d", "5d", "1mo", "60d", "max"},
-    "15m": {"1d", "5d", "1mo", "60d", "max"},
-    "1h": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "ytd", "60d", "max"},
-    "1d": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "60d", "max"},
+    "5m": {"1d", "5d", "1mo", "60d"},
+    "15m": {"1d", "5d", "1mo", "60d"},
+    "1h": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "ytd", "60d"},
+    "1d": {"1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "60d"},
+}
+# Yahoo accepts range=max, but it returns 3-month bars and ignores the interval.
+LONGEST_RANGE = {
+    "5m": "60d",
+    "15m": "60d",
+    "1h": "2y",
+    "1d": "10y",
+}
+EXPECTED_GRANULARITY = {
+    "5m": "5m",
+    "15m": "15m",
+    "1h": "1h",
+    "1d": "1d",
 }
 
 
@@ -52,6 +65,8 @@ def default_range(interval: str) -> str:
 def normalize_range(interval: str, range_: str | None) -> str:
     if interval not in VALID_RANGES:
         raise ValueError("interval must be one of: 1d, 5m, 15m, 1h")
+    if range_ == "max":
+        return LONGEST_RANGE[interval]
     if range_ in VALID_RANGES[interval]:
         return range_
     return default_range(interval)
@@ -69,6 +84,11 @@ def fetch_bars(symbol: str, interval: str = "1d", range_: str = "6mo") -> list[B
     if not result:
         raise MarketDataError(f"no chart data for {symbol}")
     block = result[0]
+    granularity = (block.get("meta") or {}).get("dataGranularity")
+    if granularity and granularity != EXPECTED_GRANULARITY[interval]:
+        raise MarketDataError(
+            f"Yahoo returned {granularity} bars for {symbol} instead of {interval}"
+        )
     timestamps = block.get("timestamp") or []
     quote = ((block.get("indicators") or {}).get("quote") or [{}])[0]
     bars: list[Bar] = []
@@ -90,8 +110,8 @@ def fetch_bars(symbol: str, interval: str = "1d", range_: str = "6mo") -> list[B
                 volume=volume,
             )
         )
-    if len(bars) < 51:
-        raise MarketDataError(f"not enough bars for {symbol}: {len(bars)}")
+    if not bars:
+        raise MarketDataError(f"no usable bars for {symbol}")
     return bars
 
 
