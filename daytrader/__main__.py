@@ -8,7 +8,7 @@ from daytrader.dashboard import serve_dashboard
 from daytrader.engine import run_backtest, scan_watchlist
 from daytrader.models import SessionConfig
 from daytrader.report import format_session, format_setups
-from daytrader.wallet import format_wallet, wallet_snapshot
+from daytrader.wallet import format_wallet, load_wallet_env, wallet_snapshot
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,6 +55,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "wallet":
+        load_wallet_env()
         snapshot = wallet_snapshot(fetch=not args.offline)
         if args.json:
             json.dump(snapshot, sys.stdout, indent=2, allow_nan=False)

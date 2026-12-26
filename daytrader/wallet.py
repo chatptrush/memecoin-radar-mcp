@@ -5,7 +5,10 @@ import os
 import re
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any, Callable
+
+from dotenv import load_dotenv
 
 SOL_BUDGET_CAP = 8.0
 ALPACA_PAPER_URL = "https://paper-api.alpaca.markets"
@@ -18,6 +21,12 @@ FetchJson = Callable[[str, dict[str, str] | None, bytes | None], Any]
 
 class WalletError(RuntimeError):
     """Raised when a wallet or broker request cannot be completed."""
+
+
+def load_wallet_env(path: str | Path | None = None) -> None:
+    env_path = Path(path) if path is not None else Path.cwd() / ".env"
+    if env_path.is_file():
+        load_dotenv(env_path, override=False)
 
 
 def _env(*names: str) -> str:
@@ -53,6 +62,7 @@ def _public_solana_address(raw: str) -> str | None:
 
 
 def stock_broker_status(fetch: bool = True, getter: FetchJson | None = None) -> dict[str, Any]:
+    load_wallet_env()
     key = _env("APCA_API_KEY_ID", "ALPACA_API_KEY")
     secret = _env("APCA_API_SECRET_KEY", "ALPACA_API_SECRET")
     endpoint = _env("APCA_API_BASE_URL") or ALPACA_PAPER_URL
@@ -95,6 +105,7 @@ def stock_broker_status(fetch: bool = True, getter: FetchJson | None = None) -> 
 
 
 def solana_wallet_status(fetch: bool = True, getter: FetchJson | None = None) -> dict[str, Any]:
+    load_wallet_env()
     raw_address = _env("SOLANA_WALLET_ADDRESS")
     address = _public_solana_address(raw_address)
     rpc = _env("SOLANA_RPC_URL") or DEFAULT_SOLANA_RPC
@@ -133,6 +144,7 @@ def solana_wallet_status(fetch: bool = True, getter: FetchJson | None = None) ->
 
 
 def wallet_snapshot(fetch: bool = True, getter: FetchJson | None = None) -> dict[str, Any]:
+    load_wallet_env()
     stocks = stock_broker_status(fetch=fetch, getter=getter)
     solana = solana_wallet_status(fetch=fetch, getter=getter)
     return {

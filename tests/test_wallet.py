@@ -1,12 +1,15 @@
 import json
 import os
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from daytrader.wallet import (
     SOL_BUDGET_CAP,
     WalletError,
     format_wallet,
+    load_wallet_env,
     solana_wallet_status,
     stock_broker_status,
     submit_live_order,
@@ -18,6 +21,15 @@ ADDRESS = "Avze9LSYJ55KfuQ5Ht13vcrcJvE6JxuMgxvVfzfew9RY"
 
 
 class WalletTests(unittest.TestCase):
+    def setUp(self):
+        self._cwd = os.getcwd()
+        self._tmpdir = tempfile.TemporaryDirectory()
+        os.chdir(self._tmpdir.name)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmpdir.cleanup()
+
     def test_missing_credentials_stay_unconfigured(self):
         with patch.dict(os.environ, {}, clear=True):
             snapshot = wallet_snapshot(fetch=False)
@@ -78,6 +90,16 @@ class WalletTests(unittest.TestCase):
     def test_live_orders_are_disabled(self):
         with self.assertRaises(WalletError):
             submit_live_order("AAPL", 1)
+
+    def test_loads_public_address_from_dotenv(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env_path = Path(tmp) / ".env"
+            env_path.write_text(f"SOLANA_WALLET_ADDRESS={ADDRESS}\n", encoding="utf-8")
+            with patch.dict(os.environ, {}, clear=True):
+                load_wallet_env(env_path)
+                status = solana_wallet_status(fetch=False)
+        self.assertTrue(status["configured"])
+        self.assertEqual(status["address"], ADDRESS)
 
 
 if __name__ == "__main__":

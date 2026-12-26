@@ -259,7 +259,7 @@ The bot can read a stock broker account and a Solana wallet. It does not send li
 uv run python -m daytrader wallet
 ```
 
-Copy `.env.example` to `.env` and fill in credentials locally. Do not commit `.env`.
+Copy `.env.example` to `.env` and fill in credentials locally. The `wallet` command loads that file. Do not commit `.env`.
 
 - Stocks: `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY`. The default endpoint is the Alpaca paper API.
 - Solana: `SOLANA_WALLET_ADDRESS` for the public address. `SOLANA_PRIVATE_KEY` is optional and is never printed.
